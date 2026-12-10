@@ -6,7 +6,7 @@
 #include "coop.h"
 #include "mmio.h"
 
-#define COOP_MAX 8
+#define COOP_MAX 16
 
 /* callee-saved context: ra, sp, s0..s11 (coop_switch.S) */
 typedef struct { uint32_t r[14]; } coop_ctx;
@@ -47,7 +47,7 @@ void coop_init(void) {
 static void coop_entry(void) {
     coop_task *t = &tasks[cur];
     t->fn(t->arg);
-    t->done = 1;                 /* never runs again; its stack is leaked (tasks live forever here) */
+    t->done = 1;                 /* never runs again; coop_spawn reuses its slot and stack */
     for (;;) coop_yield();
 }
 
@@ -56,7 +56,10 @@ static void coop_entry(void) {
 int coop_spawn_named(coop_fn fn, void *arg, uint32_t stack_bytes, const char *name) {
     for (int i = 1; i < COOP_MAX; i++) {
         coop_task *t = &tasks[i];
-        if (t->used) continue;
+        /* a finished task never runs again (coop_yield skips it): its slot and stack are reused
+           (the fabgl terminal starts 3 tasks on every VDU 23,0,&FF and ends them on exit) */
+        if (t->used && !(t->done && i != cur)) continue;
+        if (t->used) { free(t->stack); t->used = 0; }
         stack_bytes = (stack_bytes + 15u) & ~15u;
         t->stack = malloc(stack_bytes);
         if (!t->stack) break;
