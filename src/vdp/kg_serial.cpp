@@ -8,6 +8,8 @@
 #include "mmio.h"
 #include "kg_scanout.h"
 
+uint32_t kg_tx_dropped;       // VDP -> eZ80 bytes dropped in half duplex (the eZ80 did not take them)
+
 uint32_t kg_dbg_rx_n, kg_dbg_tx_n;
 uint8_t kg_dbg_rx[16], kg_dbg_tx[16];
 
@@ -67,7 +69,19 @@ size_t HardwareSerial::write(uint8_t c) {
 		MMIO_CON = c;
 		return 1;
 	}
-	while (!(MMIO_EZ_STAT & 2)) coop_yield();
+	// The ESP32 sends whether the eZ80 reads or not: in half duplex (the VDP default) it ignores the
+	// eZ80, in full duplex (MOS 3 sets it) it follows the RTS of the eZ80, which MOS sets once
+	// (UART0_MCTL = 02h) and never drops; the eZ80 UART loses bytes on overrun. So a byte the eZ80
+	// does not take within 20 us (~2 byte times at 1152000 baud) is dropped: else a reply blocks the
+	// VDP, it stops reading, CTS stays low and an eZ80 that sends with its UART interrupt off waits
+	// forever (Agon_MOD playmod sends sound commands from its PRT5 interrupt). No yield in the wait:
+	// a reply that is lost on the real wire must not stall the VDP either.
+	if (!(MMIO_EZ_STAT & 2)) {
+		uint64_t t0 = coop_now_us();
+		while (!(MMIO_EZ_STAT & 2)) {
+			if (coop_now_us() - t0 > 20) { kg_tx_dropped++; return 1; }
+		}
+	}
 	MMIO_EZ_TX = c;
 	kg_dbg_tx[kg_dbg_tx_n++ & 15] = c;
 	return 1;

@@ -47,7 +47,13 @@ int _gettimeofday(struct timeval *tv, void *tz) {
     tv->tv_usec = (suseconds_t)(us % 1000000u);
     return 0;
 }
+#if KG_CRUMB
+void kg_crumb_exit(int code, uint32_t ra);
+#endif
 void _exit(int code) {
+#if KG_CRUMB
+    kg_crumb_exit(code, (uint32_t)(uintptr_t)__builtin_return_address(0));
+#endif
     MMIO_EXIT = (uint32_t)code;
     for (;;) {}
 }

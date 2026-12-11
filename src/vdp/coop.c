@@ -27,6 +27,17 @@ void coop_switch(coop_ctx *save, coop_ctx *load);
 static coop_task tasks[COOP_MAX];
 static int cur;
 
+#if KG_CRUMB
+/* CRUMB=1: the task the scheduler switches to and where it yielded last (its resume point), as
+   bit stripes in the debug overlay (kg_crumb): a task that never yields again is found there */
+void kg_crumb(uint32_t a, uint32_t b);
+static uint32_t last_ra[COOP_MAX];
+#define RA() ((uint32_t)(uintptr_t)__builtin_return_address(0))
+#else
+#define RA() 0u
+#endif
+static void yield_from(uint32_t ra);
+
 uint64_t coop_now_us(void) {
     /* 64-bit microsecond counter: read high, low, high again */
     uint32_t hi, lo;
@@ -74,6 +85,9 @@ int coop_spawn_named(coop_fn fn, void *arg, uint32_t stack_bytes, const char *na
         t->ctx.r[0] = (uint32_t)coop_entry;                       /* ra */
         t->ctx.r[1] = (uint32_t)((char *)t->stack + stack_bytes); /* sp */
         t->used = 1;
+#if KG_CRUMB
+        last_ra[i] = (uint32_t)(uintptr_t)fn;
+#endif
         return i;
     }
     /* the callers (std::thread, xTaskCreate) ignore the result: a lost task must not be silent */
@@ -96,8 +110,15 @@ void coop_report(void) {
     }
 }
 
-void coop_yield(void) {
+void coop_yield(void) { yield_from(RA()); }
+
+static void yield_from(uint32_t ra) {
     int from = cur;
+#if KG_CRUMB
+    last_ra[from] = ra;
+#else
+    (void)ra;
+#endif
     for (;;) {
         uint64_t now = coop_now_us();
         for (int n = 1; n <= COOP_MAX; n++) {
@@ -105,6 +126,9 @@ void coop_yield(void) {
             coop_task *t = &tasks[i];
             if (!t->used || t->done || t->wake_us > now) continue;
             if (i == from) return;
+#if KG_CRUMB
+            kg_crumb(last_ra[i], 0xa5000000u | (uint32_t)from << 8 | (uint32_t)i);
+#endif
             cur = i;
             coop_switch(&tasks[from].ctx, &t->ctx);
             return;
@@ -114,5 +138,5 @@ void coop_yield(void) {
 
 void coop_sleep_us(uint64_t us) {
     tasks[cur].wake_us = coop_now_us() + us;
-    coop_yield();
+    yield_from(RA());
 }

@@ -46,7 +46,11 @@ static void kg_audio_task(void *) {
 		if (n) {
 			auto lock = std::unique_lock<std::mutex>(soundGeneratorMutex);
 			auto gen = getVDPSoundGenerator();
-			while (n--) MMIO_AUDIO = gen ? (uint8_t)(gen->getSample() + 127) : 0x80;
+			// silence = 80h (the emulator adds 127: 7Fh, a step below zero on the meters)
+			while (n--) {
+				int v = gen ? gen->getSample() + 128 : 128;
+				MMIO_AUDIO = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+			}
 		}
 		coop_sleep_us(2000);
 	}
