@@ -117,13 +117,15 @@ module agon_ez80 (
 		.InsnStart(insn), .REG(regs), .REGX(regx));
 
 	wire [7:0] pb_out, pc_out, pd_out, pb_oe, pc_oe, pd_oe;
+	// PD3 = the CTS0 pin of the Agon (VDP -> eZ80, low = ready), as the emulator (agon_machine.rs 0xa2):
+	// Quark CP/M, Elite, Chuckie Egg send blocks to the VDP polling PD3 (in0 a,(PD_DR); tst a,8)
 	f92 u_f92 (.clk(clk), .reset(!reset_n), .sys_ce(sys_ce),
 		.maddr(maddr), .sel_ram(sel_ram), .sel_flash(sel_flash), .flash_ofs(flash_ofs), .sel_ext(sel_ext),
 		.port(a[7:0]), .io_rd(io_rd), .io_wr(io_wr), .din(dout), .dout(f_dout), .irq(irq), .vec(vec),
 		.u0_tx_data(u0_tx_data), .u0_tx_valid(u0_tx_valid), .u0_tx_ready(u0_tx_ready),
 		.u0_rx_data(u0_rx_data), .u0_rx_valid(u0_rx_valid), .u0_rx_full(u0_rx_full), .u0_cts(u0_cts),
 		.sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cs_n(sd_cs_n),
-		.pb_in({6'b111111, vsync, 1'b1}), .pc_in(joy_pc), .pd_in({joy_pd, 4'hf}),
+		.pb_in({6'b111111, vsync, 1'b1}), .pc_in(joy_pc), .pd_in({joy_pd, ~u0_cts, 3'b111}),
 		.u1_rxd(u1_rxd), .u1_txd(u1_txd), .u1_cts_n(u1_cts_n),
 		.pb_out(pb_out), .pc_out(pc_out), .pd_out(pd_out), .pb_oe(pb_oe), .pc_oe(pc_oe), .pd_oe(pd_oe));
 endmodule

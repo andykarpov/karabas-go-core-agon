@@ -66,8 +66,8 @@ void add_entry(uint32_t *l, int xs, int ys, int dw, int dh, uint32_t a, int stri
 }
 
 // the debug overlay: DBG_COLS x DBG_ROWS characters of 8x8, RGBA2222 (white on opaque black)
-const int DBG_COLS = 38, DBG_ROWS = 5, DBG_W = DBG_COLS * 8, DBG_H = DBG_ROWS * 8;
-uint8_t dbg_px[DBG_W * DBG_H];
+const int DBG_COLS = 38, DBG_ROWS = KG_CRUMB ? 7 : 5, DBG_W = DBG_COLS * 8, DBG_H = DBG_ROWS * 8;
+uint8_t dbg_px[DBG_W * DBG_H] __attribute__((aligned(4)));
 void dbg_text(int row, const char *t) {
 	const uint8_t *font = fabgl::FONT_8x8.data;
 	for (int c = 0; c < DBG_COLS; c++) {
@@ -79,6 +79,27 @@ void dbg_text(int row, const char *t) {
 		}
 	}
 }
+#if KG_CRUMB
+// CRUMB=1: two 32-bit words in rows 5 and 6 of the debug overlay, 2 bits a grey cell of 4 pixels
+// (black, dark, light, white; bits 31..30 first), 16 word stores a word to keep the timing; the
+// scanout reads them every frame (stride 0: 6 lines of the same 64 bytes), so they stay on the
+// screen when the firmware stops: coop.c gives the resume point of the task it switches to (a)
+// and A5 | from << 8 | to (b); _exit gives its code (a) and EE | its caller (b)
+uint32_t crumb_px[2][16] __attribute__((aligned(32)));
+extern "C" void kg_crumb(uint32_t a, uint32_t b) {
+	for (int i = 0; i < 16; i++) {
+		uint32_t d = (a >> (30 - 2 * i)) & 3, e = (b >> (30 - 2 * i)) & 3;
+		crumb_px[0][i] = (0xc0u | d * 0x15u) * 0x01010101u;
+		crumb_px[1][i] = (0xc0u | e * 0x15u) * 0x01010101u;
+	}
+}
+// _exit: the overlay on with its words, published once more (nothing else runs after it)
+extern "C" void kg_crumb_exit(int code, uint32_t ra) {
+	kg_crumb((uint32_t)code, 0xee000000u | (ra & 0xffffffu));
+	kg_dbg_on = true;
+	kg_scanout_publish();
+}
+#endif
 void dbg_hex(char *o, const uint8_t *ring, uint32_t n) {
 	// the last 12 bytes, the oldest first
 	for (int i = 0; i < 12; i++) {
@@ -98,8 +119,16 @@ void dbg_overlay(uint32_t *l, int w, int h) {
 	dbg_hex(u, kg_dbg_rx, kg_dbg_rx_n); snprintf(t, sizeof t, "R %s", u); dbg_text(2, t);
 	dbg_hex(u, kg_dbg_tx, kg_dbg_tx_n); snprintf(t, sizeof t, "T %s", u); dbg_text(3, t);
 	snprintf(t, sizeof t, "STAT %08lX", (unsigned long)MMIO_EZ_STAT); dbg_text(4, t);
+#if KG_CRUMB
+	dbg_text(5, ""); dbg_text(6, "");
+#endif
 	int dw = DBG_W < w ? DBG_W : w, dh = DBG_H < h ? DBG_H : h;
 	add_entry(l, 0, h - dh, dw, dh, (uint32_t)(uintptr_t)dbg_px + (uint32_t)((DBG_H - dh) * DBG_W), DBG_W, 0, false);
+#if KG_CRUMB
+	if (dh == DBG_H)
+		for (int r = 0; r < 2; r++)
+			add_entry(l, 0, h - DBG_H + (5 + r) * 8 + 1, 64, 6, (uint32_t)(uintptr_t)crumb_px[r], 0, 0, false);
+#endif
 }
 
 // one sprite of the list, the way rawDrawSpriteScanline() draws it, clipped to the vw x vh picture:
@@ -178,7 +207,7 @@ void kg_scanout_publish() {
 			if (t && t->visible) add_sprite(o.spr, t, w, h);
 			auto *m = pc->mouseCursor();
 			bool mv = m && m->visible;
-			for (int i = 0; i < pc->spritesCount() && o.spr[0] < (uint32_t)MAXSPR - (mv ? 1 : 0) - (kg_dbg_on ? 1 : 0); i++) {
+			for (int i = 0; i < pc->spritesCount() && o.spr[0] < (uint32_t)MAXSPR - (mv ? 1 : 0) - (kg_dbg_on ? (KG_CRUMB ? 3 : 1) : 0); i++) {
 				auto *sp = pc->getSprite(i);
 				if (sp->hardware && sp->visible && sp->allowDraw) add_sprite(o.spr, sp, w, h);
 			}

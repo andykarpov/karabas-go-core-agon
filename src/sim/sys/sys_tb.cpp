@@ -153,9 +153,12 @@ int main(int argc, char **argv) {
 		t->vsync = sys >= next_vsync && sys < next_vsync + 64;
 		if (sys >= next_vsync + 64) next_vsync += frame;
 		// VDP -> eZ80 (keyboard packets come in its replies)
-		if (kq.empty() && step < steps.size() && sys >= next_key && sys - last_out > 18432 * 50 &&
-		    !vdp.screen.empty() && (vdp.screen.back() == '*' || vdp.screen.back() == '>')) {
-			for (char c : steps[step]) { kq.push_back({(uint8_t)c, 1}); kq.push_back({(uint8_t)c, 0}); }
+		// a step "~..." is typed after 1 s without a prompt (programs that wait for any key)
+		bool any = step < steps.size() && !steps[step].empty() && steps[step][0] == '~';
+		if (kq.empty() && step < steps.size() && sys >= next_key &&
+		    (any ? sys - last_out > 18432 * 1000 : sys - last_out > 18432 * 50 &&
+		    !vdp.screen.empty() && (vdp.screen.back() == '*' || vdp.screen.back() == '>'))) {
+			for (char c : steps[step].substr(any ? 1 : 0)) { kq.push_back({(uint8_t)c, 1}); kq.push_back({(uint8_t)c, 0}); }
 			step++;
 		}
 		if (!kq.empty() && sys >= next_key && vdp.to_ez80.empty()) {

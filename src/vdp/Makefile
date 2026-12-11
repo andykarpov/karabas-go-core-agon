@@ -13,7 +13,7 @@ UP      := ../../upstream
 GL      := $(UP)/userspace-vdp-gl/src
 EMU     := $(UP)/fab-agon-emulator/src/vdp
 VDP     := $(UP)/agon-vdp
-B       := build-$(ARCH)$(subst -,,$(OPT))$(if $(filter 1,$(DEBUG)),-dbg)
+B       := build-$(ARCH)$(subst -,,$(OPT))$(if $(filter 1,$(DEBUG)),-dbg)$(if $(filter 1,$(CRUMB)),-crumb)
 
 # the vdp-gl sources of the userspace-vdp-gl Makefile
 GL_SRCS := $(shell sed -n '/^SRCS/,/^$$/p' $(GL)/Makefile | grep -o '[A-Za-z0-9_/-]*\.cpp')
@@ -25,9 +25,11 @@ ABI      := -march=$(ARCH) -mabi=ilp32
 INC      := -I. -Icompat -I$(GL) -I$(GL)/dispdrivers -I$(GL)/comdrivers -I$(GL)/userspace-platform \
             -I$(GL)/userspace-platform/matrix -I$(EMU) -I$(VDP)/video -I$(VDP)
 DEBUG    ?= 0
-DEFS     := -DUSERSPACE -DWIFI_TASK_CORE_ID=0 -DKG_VDP_DEBUG=$(DEBUG)
+# CRUMB=1: the debug overlay also shows where the firmware runs (coop.c, kg_scanout.cpp kg_crumb)
+CRUMB    ?= 0
+DEFS     := -DUSERSPACE -DWIFI_TASK_CORE_ID=0 -DKG_VDP_DEBUG=$(DEBUG) -DKG_CRUMB=$(CRUMB)
 CXXFLAGS := $(ABI) $(OPT) -g -std=gnu++17 -ffunction-sections -fdata-sections $(DEFS) $(INC) -w
-CFLAGS   := $(ABI) $(OPT) -g -ffunction-sections -fdata-sections -I.
+CFLAGS   := $(ABI) $(OPT) -g -ffunction-sections -fdata-sections -I. -DKG_CRUMB=$(CRUMB)
 LDFLAGS  := $(ABI) -nostartfiles -Wl,--gc-sections
 
 all: $(B)/vdp.bin
@@ -47,7 +49,9 @@ $(B)/gl/$(1:.cpp=.o): $(B)/pgl/$(1)
 	@mkdir -p $$(dir $$@)
 	$$(CROSS)g++ $$(CXXFLAGS) -c $$< -o $$@
 endef
-$(foreach f,$(GL_PATCHED),$(eval $(call patched,$(f))))
+# fixes, in every build (also GL_PATCHED= of the unpatched reference)
+GL_FIXED   := dispdrivers/vgabasecontroller.cpp
+$(foreach f,$(GL_PATCHED) $(GL_FIXED),$(eval $(call patched,$(f))))
 
 $(B)/%.o: %.cpp mmio.h coop.h compat/mutex compat/thread Makefile
 	@mkdir -p $(B)

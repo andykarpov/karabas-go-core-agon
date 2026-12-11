@@ -433,7 +433,8 @@ kg_l2_osd_overlay osd (
 
 // the sound: the VDP samples (8-bit unsigned, 16384 Hz, vdp-gl SoundGenerator) to the PCM5102 and the
 // HDMI audio (mono on both channels), in clk_sys (Ф2: clk_pix follows the video mode)
-wire [15:0] snd_sys = { ~aud_out[7], aud_out[6:0], 8'h00 };
+// -12 dB (user 2026-12-11: the full 8-bit scale of the VDP was very loud): the signed sample >> 2
+wire [15:0] snd_sys = { {3{~aud_out[7]}}, aud_out[6:0], 6'd0 };
 // the level meters of the mcu (dot matrix): the peaks of the samples (clk_sys, as kg_mcu2)
 audio_peaks #(.PERIOD_BITS(20)) peaks (.clk(clk_sys), .audio_l(snd_sys), .audio_r(snd_sys),
 	.cmd_wr(matrix_cmd_wr), .cmd(matrix_cmd));

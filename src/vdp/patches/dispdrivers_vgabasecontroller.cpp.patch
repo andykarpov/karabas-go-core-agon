@@ -1,0 +1,14 @@
+--- a/dispdrivers/vgabasecontroller.cpp
++++ b/dispdrivers/vgabasecontroller.cpp
+@@ -73,6 +73,11 @@
+ {
+   m_viewPortMemoryPool           = nullptr;
+   m_DMABuffersCount              = 0;
++  // karabas: begin() without pins does not call init(): suspendBackgroundPrimitiveExecution()
++  // (the terminal: blinkText) spins while m_taskProcessingPrimitives, garbage in a used heap
++  m_taskProcessingPrimitives     = false;
++  m_primitiveProcessingSuspended = 0;
++  m_primitiveExecTask            = nullptr;
+ }
+ 
+ 

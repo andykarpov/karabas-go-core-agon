@@ -61,6 +61,10 @@ int main(int argc, char **argv) {
     bool sp_pend = false;
     uint64_t sp_at = 0;                // env SHOT_DELAY (us): the --shot-poll screenshot that long after the answer
     std::vector<uint8_t> ps2;          // --ps2 us "hex bytes": PS/2 set 2 bytes on MMIO_KBD from that time
+    uint64_t exit_at = 0;
+    // --restart-at us: the CPU starts again from the image (F12, the memory as it is), the input is
+    // then --in2 from 1.5 s later; --aud f: every audio sample written (8-bit unsigned, 16384 Hz)
+    uint64_t restart_at = 0; FILE *audf = 0; std::vector<uint8_t> in2;   // --exit-at us: ask the firmware to report (task stacks) and exit
     uint64_t ps2_at = 0; size_t ps2_pos = 0;
     uint32_t scan_desc = 0;            // MMIO_SCAN: the frame description of the firmware (scan_decode.h)
     int stop_tag = -1;
@@ -77,6 +81,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--stop-poll")) stop_tag = strtol(argv[++i], 0, 16);
         else if (!strcmp(argv[i], "--shot")) { shots.push_back(strtoull(argv[++i], 0, 10)); shot_prefix = argv[++i]; }
         else if (!strcmp(argv[i], "--shot-poll")) shot_poll = argv[++i];
+        else if (!strcmp(argv[i], "--exit-at")) exit_at = strtoull(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--restart-at")) restart_at = strtoull(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--aud")) audf = fopen(argv[++i], "wb");
+        else if (!strcmp(argv[i], "--in2")) {
+            FILE *f = fopen(argv[++i], "rb");
+            if (!f) { perror(argv[i]); return 2; }
+            int c; while ((c = fgetc(f)) != EOF) in2.push_back((uint8_t)c);
+            fclose(f);
+        }
         else if (!strcmp(argv[i], "--ps2")) { ps2_at = strtoull(argv[++i], 0, 10); for (const char *p = argv[++i]; *p; ) { char *e; long b = strtol(p, &e, 16); if (e == p) break; ps2.push_back((uint8_t)b); p = e; } }
         else if (!strcmp(argv[i], "--in")) {
             FILE *f = fopen(argv[++i], "rb");
@@ -84,6 +97,14 @@ int main(int argc, char **argv) {
             int c; while ((c = fgetc(f)) != EOF) in.push_back((uint8_t)c);
             fclose(f);
         }
+    }
+    // FILL=xx (hex) or FILL=rand: the memories start with garbage, as the SDRAM of the board
+    if (const char *fe = getenv("FILL")) {
+        uint32_t r = 12345;
+        bool rnd = !strcmp(fe, "rand");
+        uint8_t v = (uint8_t)strtoul(fe, 0, 16);
+        for (auto *m : { &sram, &sdram })
+            for (auto &c : *m) { r = r * 1103515245u + 12345u; c = rnd ? (uint8_t)(r >> 16) : v; }
     }
     int reg;
     FILE *f = fopen(argv[1], "rb");
@@ -129,7 +150,7 @@ int main(int argc, char **argv) {
             case 0x14: return (uint32_t)((ninstr / ipu) >> 32);
             case 0x18: return (uint32_t)(ninstr / ipu / 16667);   // 60 Hz frames
             case 0x1c: return (uint32_t)(ninstr / ipu / 1000);
-            case 0x58: return want_exit ? 1u : 0u;
+            case 0x58: return want_exit || (exit_at && ninstr / ipu >= exit_at) ? 1u : 0u;
             case 0x64: if (ps2_pos < ps2.size() && ninstr / ipu >= ps2_at) return 0x100u | ps2[ps2_pos++]; return 0u;
             case 0x5c: { uint64_t l = aud_level(); return l < AUD_DEPTH ? (uint32_t)(AUD_DEPTH - l) : 0u; }
             case 0x54: {
@@ -159,7 +180,7 @@ int main(int argc, char **argv) {
             uint32_t o = a & 0xff;
             if (o == 0x00) { char c = (char)v; if (c == '\n') { printf("%s\n", line.c_str()); line.clear(); } else line += c; }
             else if (o == 0x60) scan_desc = v;
-            else if (o == 0x5c) { aud_level(); aud_wr++; if ((v & 0xff) != 0x80 && (v & 0xff) != 0x7f) aud_nonsilent++; }
+            else if (o == 0x5c) { if (audf) fputc(v & 0xff, audf); aud_level(); aud_wr++; if ((v & 0xff) != 0x80 && (v & 0xff) != 0x7f) aud_nonsilent++; }
             else if (o == 0x44) {
                 uint8_t b = v & 0xff;
                 if (txf) fprintf(txf, "%llu %02x\n", (unsigned long long)(ninstr / ipu), b);
@@ -220,6 +241,11 @@ int main(int argc, char **argv) {
     };
 
     while (!done && ninstr < max_instr) {
+        if (restart_at && ninstr / ipu >= restart_at) {
+            fprintf(stderr, "RESTART at %llu us\n", (unsigned long long)(ninstr / ipu));
+            restart_at = 0; pc = org; for (auto &r : x) r = 0;
+            in = in2; in_pos = 0; in_at = ninstr / ipu + 1500000;
+        }
         if (!have_at_in && ninstr / ipu >= in_at) { tot.instr = ninstr; at_in = tot; have_at_in = true; aud_under = 0; }
         if (prof && (ninstr & 255) == 0) fprintf(prof, "%x %x\n", pc, x[1]);
         uint8_t *ip = host(pc, reg);
